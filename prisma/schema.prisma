@@ -1,0 +1,394 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ============ کاربران و احراز هویت ============
+
+model User {
+  id           String   @id @default(cuid())
+  username     String   @unique
+  passwordHash String
+  fullName     String
+  role         String // ADMIN | CENTER_MANAGER | RECEPTION | CONSULTANT | SHIFT_MANAGER | SUPERVISOR | FOLLOWUP_EXPERT | SURVEY_EXPERT | FINANCE | REPORT_MANAGER
+  phone        String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions        UserSession[]
+  approvals       SessionApproval[]
+  followups       FollowUp[]          @relation("FollowUpAssignee")
+  surveyAnswers   SurveyAnswer[]      @relation("SurveyExpert")
+  evaluations     Evaluation[]        @relation("Evaluator")
+  auditLogs       AuditLog[]
+  consultant      Consultant?
+  createdCalls    CallRecord[]        @relation("CallCreator")
+  createdSessions ConsultationSession[] @relation("SessionCreator")
+  smsMessages     SmsMessage[]        @relation("SmsCreator")
+}
+
+model UserSession {
+  id        String   @id @default(cuid())
+  token     String   @unique
+  userId    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ============ مددجویان ============
+
+model Beneficiary {
+  id        String   @id @default(cuid())
+  code      String   @unique // شناسه سازمانی یکتا
+  firstName String
+  lastName  String
+  nationalId String? // کد ملی
+  province  String?
+  city      String?
+  phone     String
+  altPhone  String?
+  status    String   @default("OPEN") // OPEN | CLOSED | SUSPENDED
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  contacts    BeneficiaryContact[]
+  calls       CallRecord[]
+  sessions    ConsultationSession[]
+  followups   FollowUp[]
+  referrals   Referral[]
+  smsMessages SmsMessage[]
+}
+
+model BeneficiaryContact {
+  id            String  @id @default(cuid())
+  beneficiaryId String
+  phone         String
+  label         String?
+  isPrimary     Boolean @default(false)
+  beneficiary   Beneficiary @relation(fields: [beneficiaryId], references: [id], onDelete: Cascade)
+}
+
+// ============ تماس‌ها ============
+
+model CallSource {
+  id         String  @id @default(cuid())
+  name       String
+  code       String  @unique
+  systemType String  @default("OTHER") // S165 | NAVATEL | OTHER
+  direction  String  @default("INBOUND") // INBOUND | OUTBOUND | BOTH
+  isActive   Boolean @default(true)
+  calls      CallRecord[]
+}
+
+model CallRecord {
+  id             String    @id @default(cuid())
+  sourceId       String?
+  externalCallId String? // شناسه تماس در سامانه مبدأ
+  beneficiaryId  String?
+  consultantId   String?
+  phone          String
+  direction      String // INBOUND | OUTBOUND
+  startedAt      DateTime
+  endedAt        DateTime?
+  durationSec    Int?
+  waitSec        Int?
+  status         String // ANSWERED | NO_ANSWER | ABANDONED | BUSY | FAILED
+  result         String?
+  recordingUrl   String?
+  importedBatch  String?
+  createdAt      DateTime  @default(now())
+
+  source     CallSource?  @relation(fields: [sourceId], references: [id])
+  beneficiary Beneficiary? @relation(fields: [beneficiaryId], references: [id])
+  consultant Consultant?  @relation(fields: [consultantId], references: [id])
+  createdByUser User?     @relation("CallCreator", fields: [createdByUserId], references: [id])
+  createdByUserId String?
+  sessions   ConsultationSession[]
+}
+
+// ============ مشاوران، تخصص‌ها و شیفت‌ها ============
+
+model Specialty {
+  id        String  @id @default(cuid())
+  name      String  @unique
+  isActive  Boolean @default(true)
+  consultants ConsultantSpecialty[]
+  referrals Referral[]
+}
+
+model Consultant {
+  id             String  @id @default(cuid())
+  userId         String? @unique
+  personnelCode  String  @unique
+  fullName       String
+  education      String?
+  major          String?
+  employmentType String  @default("FULL_TIME") // FULL_TIME | PART_TIME | CONTRACT
+  location       String?
+  province       String?
+  capacity       Int     @default(5)
+  isActive       Boolean @default(true)
+  isOnline       Boolean @default(false)
+  rating         Float?
+  notes          String?
+  createdAt      DateTime @default(now())
+
+  user        User?             @relation(fields: [userId], references: [id])
+  specialties ConsultantSpecialty[]
+  schedules   ConsultantSchedule[]
+  calls       CallRecord[]
+  sessions    ConsultationSession[]
+  referralsTo   Referral[] @relation("ReferralTo")
+  referralsFrom Referral[] @relation("ReferralFrom")
+  replacements  ConsultantSchedule[] @relation("ScheduleReplacement")
+}
+
+model ConsultantSpecialty {
+  id           String  @id @default(cuid())
+  consultantId String
+  specialtyId  String
+  isMain       Boolean @default(false)
+  consultant   Consultant @relation(fields: [consultantId], references: [id], onDelete: Cascade)
+  specialty    Specialty  @relation(fields: [specialtyId], references: [id])
+}
+
+model Shift {
+  id        String  @id @default(cuid())
+  name      String
+  startTime String // "09:00" - قابل تغییر از تنظیمات، نه کد ثابت
+  endTime   String
+  days      String // JSON array weekday indexes 0=Saturday ... 6=Friday
+  capacity  Int     @default(10)
+  isActive  Boolean @default(true)
+  schedules ConsultantSchedule[]
+}
+
+model ConsultantSchedule {
+  id                     String  @id @default(cuid())
+  consultantId           String
+  shiftId                String
+  date                   String? // YYYY-MM-DD برای برنامه تاریخ مشخص؛ null = برنامه هفتگی
+  isFloating             Boolean @default(false)
+  isOff                  Boolean @default(false) // مرخصی / غیبت
+  replacementConsultantId String?
+  note                   String?
+  createdAt              DateTime @default(now())
+
+  consultant Consultant @relation(fields: [consultantId], references: [id], onDelete: Cascade)
+  shift      Shift      @relation(fields: [shiftId], references: [id])
+  replacement Consultant? @relation("ScheduleReplacement", fields: [replacementConsultantId], references: [id])
+
+  @@unique([consultantId, shiftId, date])
+}
+
+// ============ جلسات مشاوره و گردش تأیید ============
+
+model ConsultationSession {
+  id             String   @id @default(cuid())
+  beneficiaryId  String
+  consultantId   String
+  callId         String? // جلسه حضوری می‌تواند بدون تماس ثبت شود
+  type           String // PHONE | IN_PERSON | FOLLOWUP | EXTRA | REFERRAL
+  sessionDate    DateTime
+  startTime      String
+  endTime        String
+  topic          String
+  summary        String?
+  outcome        String?
+  recommendation String?
+  needsFollowup  Boolean  @default(false)
+  status         String   @default("PENDING") // PENDING | APPROVED | REJECTED
+  rejectionReason String?
+  createdByUserId String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  beneficiary      Beneficiary @relation(fields: [beneficiaryId], references: [id])
+  consultant       Consultant  @relation(fields: [consultantId], references: [id])
+  call             CallRecord? @relation(fields: [callId], references: [id])
+  createdByUser    User?       @relation("SessionCreator", fields: [createdByUserId], references: [id])
+  approvals        SessionApproval[]
+  followups        FollowUp[]
+  referrals        Referral[]
+  survey           SurveyAnswer?
+  evaluation       Evaluation?
+  financialRecords FinancialRecord[]
+  smsMessages      SmsMessage[]
+}
+
+model SessionApproval {
+  id        String   @id @default(cuid())
+  sessionId String
+  action    String // SUBMIT | APPROVE | REJECT | RESUBMIT
+  byUserId  String
+  comment   String?
+  createdAt DateTime @default(now())
+  session   ConsultationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  user      User                @relation(fields: [byUserId], references: [id])
+}
+
+// ============ ارجاع و پیگیری ============
+
+model Referral {
+  id               String   @id @default(cuid())
+  beneficiaryId    String
+  sessionId        String?
+  fromConsultantId String?
+  toConsultantId   String?
+  toSpecialtyId    String?
+  reason           String
+  status           String   @default("NEW") // NEW | ACCEPTED | COMPLETED | REJECTED
+  result           String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  beneficiary   Beneficiary @relation(fields: [beneficiaryId], references: [id])
+  session       ConsultationSession? @relation(fields: [sessionId], references: [id])
+  fromConsultant Consultant? @relation("ReferralFrom", fields: [fromConsultantId], references: [id])
+  toConsultant   Consultant? @relation("ReferralTo", fields: [toConsultantId], references: [id])
+  toSpecialty    Specialty?  @relation(fields: [toSpecialtyId], references: [id])
+}
+
+model FollowUp {
+  id            String   @id @default(cuid())
+  beneficiaryId String
+  sessionId     String?
+  assignedToId  String
+  dueDate       DateTime
+  priority      String   @default("MEDIUM") // LOW | MEDIUM | HIGH
+  actionType    String   @default("CALL") // CALL | SMS | SESSION | OTHER
+  status        String   @default("PENDING") // PENDING | SCHEDULED | IN_PROGRESS | CONTACTED | NO_ANSWER | NEEDS_SESSION | COMPLETED | CANCELLED
+  result        String?
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  beneficiary Beneficiary @relation(fields: [beneficiaryId], references: [id])
+  session     ConsultationSession? @relation(fields: [sessionId], references: [id])
+  assignedTo  User        @relation("FollowUpAssignee", fields: [assignedToId], references: [id])
+}
+
+// ============ پیامک ============
+
+model SmsTemplate {
+  id        String  @id @default(cuid())
+  name      String
+  body      String
+  isActive  Boolean @default(true)
+}
+
+model SmsMessage {
+  id              String    @id @default(cuid())
+  beneficiaryId   String?
+  sessionId       String?
+  phone           String
+  body            String
+  kind            String    @default("CUSTOM") // REMINDER | SURVEY_INVITE | CUSTOM
+  scheduledAt     DateTime?
+  sentAt          DateTime?
+  status          String    @default("PENDING") // PENDING | SENT | FAILED
+  error           String?
+  createdByUserId String?
+  createdAt       DateTime  @default(now())
+
+  beneficiary    Beneficiary? @relation(fields: [beneficiaryId], references: [id])
+  session        ConsultationSession? @relation(fields: [sessionId], references: [id])
+  createdByUser  User?        @relation("SmsCreator", fields: [createdByUserId], references: [id])
+}
+
+// ============ نظرسنجی و ارزیابی تخصصی ============
+
+model SurveyAnswer {
+  id        String   @id @default(cuid())
+  sessionId String   @unique // جلوگیری از ثبت تکراری
+  channel   String   @default("PHONE") // PHONE | SMS | SYSTEM
+  expertUserId String?
+  score     Int // 1..5 رضایت کلی
+  answers   String? // JSON سوالات تفصیلی
+  comment   String?
+  createdAt DateTime @default(now())
+  session   ConsultationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  expert    User?               @relation("SurveyExpert", fields: [expertUserId], references: [id])
+}
+
+model Evaluation {
+  id              String   @id @default(cuid())
+  sessionId       String   @unique
+  evaluatorUserId String
+  professionalism Int // رعایت اصول حرفه‌ای 1..5
+  solutionFit     Int // تناسب راهکار
+  issueAnalysis   Int // کیفیت بررسی مسئله
+  confidentiality Int // رعایت محرمانگی
+  documentation   Int // کیفیت مستندسازی
+  followupQuality Int // کیفیت پیگیری
+  totalScore      Float
+  strengths       String?
+  weaknesses      String?
+  suggestions     String?
+  consultantComment String?
+  createdAt       DateTime @default(now())
+  session         ConsultationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  evaluator       User                @relation("Evaluator", fields: [evaluatorUserId], references: [id])
+}
+
+// ============ مالی ============
+
+model Tariff {
+  id          String   @id @default(cuid())
+  serviceType String // PHONE | IN_PERSON | FOLLOWUP | EXTRA
+  title       String
+  amount      Int // ریال
+  validFrom   DateTime
+  validTo     DateTime?
+  isActive    Boolean  @default(true)
+  financialRecords FinancialRecord[]
+}
+
+model FinancialRecord {
+  id        String    @id @default(cuid())
+  sessionId String
+  tariffId  String?
+  amount    Int
+  status    String    @default("UNPAID") // UNPAID | PAID | CANCELLED
+  documentNo String?
+  paidAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  session ConsultationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  tariff  Tariff?             @relation(fields: [tariffId], references: [id])
+
+  @@unique([sessionId, tariffId])
+}
+
+// ============ دسته‌بندی موضوعات، تنظیمات و لاگ ============
+
+model TopicCategory {
+  id       String  @id @default(cuid())
+  name     String  @unique
+  isActive Boolean @default(true)
+}
+
+model Setting {
+  key   String @id
+  value String
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  username   String?
+  action     String // CREATE | UPDATE | DELETE | APPROVE | REJECT | EXPORT | LOGIN | IMPORT ...
+  entityType String
+  entityId   String?
+  details    String?
+  createdAt  DateTime @default(now())
+  user       User?    @relation(fields: [userId], references: [id])
+}

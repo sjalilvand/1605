@@ -1,0 +1,33 @@
+# استقرار سامانه یکپارچه مدیریت خدمات مشاوره
+# اجرا: docker compose up -d --build
+# ورود داده نمونه (فقط بار اول): SEED_DB=true docker compose up -d
+
+services:
+  db-init:
+    build:
+      context: .
+      target: builder
+    environment:
+      DATABASE_URL: file:/app/db/custom.db
+      SEED_DB: ${SEED_DB:-false}
+    volumes:
+      - db_data:/app/db
+    command: sh -c "cd /app && bun prisma db push --skip-generate && if [ \"$$SEED_DB\" = \"true\" ]; then bun prisma/seed.ts && echo 'SEED DONE'; else echo 'push done (no seed)'; fi"
+    restart: "no"
+
+  app:
+    build: .
+    environment:
+      DATABASE_URL: file:/app/db/custom.db
+      PORT: 8094
+      HOSTNAME: 0.0.0.0
+    ports:
+      - "8094:8094"
+    volumes:
+      - db_data:/app/db
+    depends_on:
+      - db-init
+    restart: unless-stopped
+
+volumes:
+  db_data:
