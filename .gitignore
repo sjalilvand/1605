@@ -67,3 +67,7 @@ server.log
 prisma/dev.db
 prisma/*.db
 *.db
+
+# فایل‌های اسکریپت به‌روزرسانی ویندوز
+.deploy-backup/
+.last-install
