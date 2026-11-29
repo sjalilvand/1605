@@ -88,7 +88,7 @@ async function main() {
     { fullName: "نگار سلطانی", personnelCode: "C-1005", education: "کارشناسی ارشد روان‌شناسی", major: "مشاوره شغلی", mainIdx: 4, userIdIdx: -1 },
     { fullName: "دکتر کاوه مرادی", personnelCode: "C-1006", education: "دکتری روان‌شناسی", major: "مشاوره اعتیاد", mainIdx: 5, userIdIdx: -1 },
   ];
-  const consultants = [];
+  const consultants: Awaited<ReturnType<typeof db.consultant.create>>[] = [];
   for (let i = 0; i < consultantData.length; i++) {
     const c = consultantData[i];
     const created = await db.consultant.create({
@@ -131,7 +131,7 @@ async function main() {
   const provinces = ["تهران", "اصفهان", "خراسان رضوی", "فارس", "البرز", "خوزستان", "قم", "گیلان"];
   const firstNames = ["زهرا", "فاطمه", "محمد", "حسین", "مریم", "سارا", "علی", "نرگس", "امیر", "شیما", "پریسا", "رضا", "مینا", "حامد", "لیلا"];
   const lastNames = ["احمدی", "محمدی", "حسینی", "رحیمی", "موسوی", "کاظمی", "نجفی", "فرهادی", " یزدانی", "شریفی"];
-  const beneficiaries = [];
+  const beneficiaries: Awaited<ReturnType<typeof db.beneficiary.create>>[] = [];
   for (let i = 0; i < 15; i++) {
     const b = await db.beneficiary.create({
       data: {
@@ -153,7 +153,7 @@ async function main() {
 
   console.log("ایجاد تماس‌ها...");
   const callStatuses = ["ANSWERED", "ANSWERED", "ANSWERED", "NO_ANSWER", "ABANDONED", "BUSY", "FAILED"];
-  const calls = [];
+  const calls: Awaited<ReturnType<typeof db.callRecord.create>>[] = [];
   for (let i = 0; i < 80; i++) {
     const isInbound = i % 5 !== 3;
     const dayOffset = i % 28;

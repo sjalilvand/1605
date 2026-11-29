@@ -8,7 +8,8 @@ import { Badge } from "@/components/ui/badge";
 import { StatusBadge, JalaliCell, EmptyState } from "@/components/app/common";
 import { apiGet, apiSend } from "@/lib/client";
 import { SESSION_TYPE_LABELS, APPROVAL_ACTION_LABELS, FOLLOWUP_STATUS_LABELS } from "@/lib/constants";
-import { formatMoney } from "@/lib/jalali";
+import { formatJalali, formatMoney } from "@/lib/jalali";
+import { surveyFormShort } from "@/lib/survey";
 
 type Detail = {
   id: string;
@@ -30,6 +31,7 @@ type Detail = {
   approvals: { id: string; action: string; comment: string | null; createdAt: string; user: { fullName: string; role: string } }[];
   followups: { id: string; status: string; dueDate: string; assignedTo?: { fullName: string } }[];
   survey?: { score: number; channel: string; comment: string | null } | null;
+  surveyRecord?: { id: string; formKey: string; firstName: string; lastName: string; surveyDate: string; criticism: string; contactOption: { text: string } | null } | null;
   evaluation?: { totalScore: number; strengths: string | null; weaknesses: string | null } | null;
   financialRecords: { id: string; amount: number; status: string; documentNo: string | null; tariff?: { title: string } | null }[];
 };
@@ -40,12 +42,20 @@ export function SessionDetailDialog({
   onClose,
   onChanged,
   role,
+  canManageSurvey,
+  onAddSurvey,
 }: {
   sessionId: string | null;
   open: boolean;
   onClose: () => void;
   onChanged?: () => void;
   role: string;
+  canManageSurvey?: boolean;
+  onAddSurvey?: (prefill: {
+    sessionId: string; formKey: string; firstName: string; lastName: string;
+    nationalCode?: string; phone: string; provinceName?: string;
+    counselor: string; serviceType: string; serviceDate: string;
+  }) => void;
 }) {
   const [detail, setDetail] = React.useState<Detail | null>(null);
   const [comment, setComment] = React.useState("");
@@ -197,17 +207,63 @@ export function SessionDetailDialog({
             {/* نظرسنجی و ارزیابی ثبت‌شده */}
             <div className="grid sm:grid-cols-2 gap-2 text-xs">
               <div className="rounded-md border p-3">
-                <h4 className="font-bold mb-1">نظرسنجی مددجو</h4>
-                {detail.survey ? (
+                <h4 className="font-bold mb-1">نظرسنجی خدمت (فرم رسمی)</h4>
+                {detail?.surveyRecord ? (
                   <div>
-                    امتیاز: <b>{detail.survey.score.toLocaleString("fa-IR")}</b> از ۵ — کانال: {detail.survey.channel === "PHONE" ? "تلفنی" : detail.survey.channel === "SMS" ? "پیامکی" : "سیستمی"}
-                    {detail.survey.comment && <div className="text-muted-foreground mt-1">{detail.survey.comment}</div>}
+                    <div>{surveyFormShort(detail.surveyRecord.formKey)} — {detail.surveyRecord.firstName} {detail.surveyRecord.lastName}</div>
+                    <div className="text-muted-foreground mt-0.5 flex items-center gap-1 flex-wrap">
+                      وضعیت تماس: {detail.surveyRecord.contactOption?.text ?? "—"} — <JalaliCell value={detail.surveyRecord.surveyDate} />
+                    </div>
+                    {canManageSurvey && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-2 h-7"
+                        onClick={() => detail.surveyRecord && onAddSurvey?.({
+                          sessionId: detail.id,
+                          formKey: detail.surveyRecord.formKey,
+                          firstName: detail.beneficiary.firstName,
+                          lastName: detail.beneficiary.lastName,
+                          phone: detail.beneficiary.phone,
+                          provinceName: detail.beneficiary.province ?? undefined,
+                          counselor: detail.consultant.fullName,
+                          serviceType: SESSION_TYPE_LABELS[detail.type] ?? detail.type,
+                          serviceDate: formatJalali(detail.sessionDate),
+                        })}
+                      >
+                        مشاهده و ویرایش نظرسنجی
+                      </Button>
+                    )}
                   </div>
-                ) : <span className="text-muted-foreground">ثبت نشده</span>}
+                ) : (
+                  <div>
+                    <span className="text-muted-foreground">فرم رسمی نظرسنجی برای این خدمت ثبت نشده است.</span>
+                    {canManageSurvey && detail && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-2 h-7"
+                        onClick={() => onAddSurvey?.({
+                          sessionId: detail.id,
+                          formKey: detail.type === "PHONE" ? "tel" : "individual",
+                          firstName: detail.beneficiary.firstName,
+                          lastName: detail.beneficiary.lastName,
+                          phone: detail.beneficiary.phone,
+                          provinceName: detail.beneficiary.province ?? undefined,
+                          counselor: detail.consultant.fullName,
+                          serviceType: SESSION_TYPE_LABELS[detail.type] ?? detail.type,
+                          serviceDate: formatJalali(detail.sessionDate),
+                        })}
+                      >
+                        ثبت نظرسنجی خدمت
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
               <div className="rounded-md border p-3">
                 <h4 className="font-bold mb-1">ارزیابی تخصصی</h4>
-                {detail.evaluation ? (
+                {detail?.evaluation ? (
                   <div>
                     امتیاز کل: <b>{detail.evaluation.totalScore.toFixed(2)}</b> از ۵
                     {detail.evaluation.strengths && <div className="text-muted-foreground mt-1">نقاط قوت: {detail.evaluation.strengths}</div>}

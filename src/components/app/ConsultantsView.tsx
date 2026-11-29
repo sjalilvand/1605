@@ -9,7 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PageHeader, Field, SearchInput, TableWrap, EmptyState, faNum } from "@/components/app/common";
 import { useReference, type ConsultantRef } from "@/components/app/reference";
-import { apiSend } from "@/lib/client";
+import { apiGet, apiSend } from "@/lib/client";
 import { EMPLOYMENT_TYPE_LABELS } from "@/lib/constants";
 
 const EMPTY = { fullName: "", personnelCode: "", education: "", major: "", employmentType: "FULL_TIME", location: "", capacity: "5", notes: "", specialtyIds: [] as string[] };

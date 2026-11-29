@@ -3,7 +3,10 @@
 import * as React from "react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
-import { canAccess, ROLE_LABELS } from "@/lib/constants";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Field } from "@/components/app/common";
+import { ROLE_LABELS } from "@/lib/constants";
 import { apiSend, cls } from "@/lib/client";
 import { LoginView, type SessionUser } from "@/components/app/LoginView";
 import { DashboardView } from "@/components/app/DashboardView";
@@ -15,7 +18,8 @@ import { SessionsView } from "@/components/app/SessionsView";
 import { SessionDetailDialog } from "@/components/app/SessionDetailDialog";
 import { FollowupsView } from "@/components/app/FollowupsView";
 import { ReferralsView } from "@/components/app/ReferralsView";
-import { SurveysView } from "@/components/app/SurveysView";
+import { SurveysView } from "@/components/app/survey/SurveysView";
+import type { SurveyPrefill } from "@/components/app/survey/SurveyRecordForm";
 import { EvaluationsView } from "@/components/app/EvaluationsView";
 import { FinanceView } from "@/components/app/FinanceView";
 import { SmsView } from "@/components/app/SmsView";
@@ -23,10 +27,13 @@ import { ReportsView } from "@/components/app/ReportsView";
 import { UsersView } from "@/components/app/UsersView";
 import { SettingsView } from "@/components/app/SettingsView";
 import { AuditView } from "@/components/app/AuditView";
+import type { SurveyContext } from "@/lib/survey";
+import { MODULE_PERMISSIONS } from "@/lib/constants";
+import { SURVEY_MODULE_DEFAULTS } from "@/lib/survey";
 import {
   LayoutDashboard, Users, PhoneCall, Stethoscope, CalendarClock, MessagesSquare,
-  ClipboardCheck, Repeat2, PhoneForwarded, Star, Award, Banknote, MessageSquareText,
-  BarChart3, UserCog, Settings2, ScrollText, LogOut, Menu,
+  Repeat2, PhoneForwarded, Star, Award, Banknote, MessageSquareText,
+  BarChart3, UserCog, Settings2, ScrollText, LogOut, Menu, KeyRound,
 } from "lucide-react";
 
 const NAV = [
@@ -48,13 +55,23 @@ const NAV = [
   { key: "audit", label: "لاگ رخدادها", icon: ScrollText },
 ];
 
+type Matrix = Record<string, Record<string, boolean>>;
+
 export default function Page() {
-  const [user, setUser] = React.useState<SessionUser | null>(null);
+  const [user, setUser] = React.useState<(SessionUser & { survey?: SurveyContext }) | null>(null);
   const [authLoading, setAuthLoading] = React.useState(true);
   const [view, setView] = React.useState("dashboard");
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [detailSessionId, setDetailSessionId] = React.useState<string | null>(null);
   const [reloadKey, setReloadKey] = React.useState(0);
+  const [matrix, setMatrix] = React.useState<Matrix | null>(null);
+  const [surveyPrefill, setSurveyPrefill] = React.useState<SurveyPrefill | null>(null);
+
+  // دیالوگ تغییر رمز (اجباری یا اختیاری)
+  const [pwOpen, setPwOpen] = React.useState(false);
+  const [pwCurrent, setPwCurrent] = React.useState("");
+  const [pwNext, setPwNext] = React.useState("");
+  const [pwBusy, setPwBusy] = React.useState(false);
 
   React.useEffect(() => {
     // بررسی اولیه نشست با fetch خام تا از حلقه reload جلوگیری شود
@@ -63,6 +80,14 @@ export default function Page() {
       .then((u) => {
         setUser(u);
         setAuthLoading(false);
+        if (u) {
+          // ماتریس دسترسی از دیتابیس — جایگزین مقادیر ثابت
+          fetch("/api/permissions", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((m) => setMatrix(m?.matrix ?? null))
+            .catch(() => setMatrix(null));
+          if (u.survey?.mustChangePassword) setPwOpen(true);
+        }
       })
       .catch(() => setAuthLoading(false));
   }, []);
@@ -72,8 +97,36 @@ export default function Page() {
     setUser(null);
   };
 
+  // کنترل دسترسی پویا — ماتریس دیتابیس، fallback مقادیر پیش‌فرض
+  const canAccess = (role: string, module: string): boolean => {
+    if (role === "ADMIN") return true;
+    if (matrix && matrix[role]) return !!matrix[role][module];
+    const defaults = { ...MODULE_PERMISSIONS, ...SURVEY_MODULE_DEFAULTS };
+    return (defaults[module] ?? []).includes(role);
+  };
+
   const allowedNav = user ? NAV.filter((n) => canAccess(user.role, n.key)) : [];
   const bump = () => setReloadKey((k) => k + 1);
+
+  const changePassword = async () => {
+    setPwBusy(true);
+    const res = await apiSend("/api/auth/change-password", "POST", { currentPassword: pwCurrent, newPassword: pwNext });
+    setPwBusy(false);
+    if (res) {
+      setPwOpen(false);
+      setPwCurrent("");
+      setPwNext("");
+      setUser((u) => (u ? { ...u, survey: u.survey ? { ...u.survey, mustChangePassword: false } : undefined } : u));
+    }
+  };
+
+  // اتصال نظرسنجی از جزئیات جلسه
+  const addSurveyFromSession = (prefill: SurveyPrefill) => {
+    setDetailSessionId(null);
+    setSurveyPrefill(prefill);
+    setView("surveys");
+    setReloadKey((k) => k + 1);
+  };
 
   if (authLoading) {
     return (
@@ -84,7 +137,28 @@ export default function Page() {
   }
 
   if (!user) {
-    return <LoginView onLogin={(u) => { setUser(u); setView("dashboard"); }} />;
+    return (
+      <LoginView
+        onLogin={(u) => {
+          setUser(u);
+          setView("dashboard");
+          // دریافت سیاق کامل کاربر (نظرسنجی) و ماتریس دسترسی پس از ورود
+          fetch("/api/auth/me", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((full) => {
+              if (full) {
+                setUser(full);
+                if (full.survey?.mustChangePassword) setPwOpen(true);
+              }
+            })
+            .catch(() => undefined);
+          fetch("/api/permissions", { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((m) => setMatrix(m?.matrix ?? null))
+            .catch(() => setMatrix(null));
+        }}
+      />
+    );
   }
 
   const currentNav = allowedNav.find((n) => n.key === view) ?? allowedNav[0];
@@ -100,7 +174,14 @@ export default function Page() {
       case "sessions": return <SessionsView key={reloadKey} role={user.role} onOpenDetail={setDetailSessionId} />;
       case "followups": return <FollowupsView role={user.role} />;
       case "referrals": return <ReferralsView />;
-      case "surveys": return <SurveysView role={user.role} />;
+      case "surveys": return (
+        <SurveysView
+          key={reloadKey}
+          survey={user.survey ?? null}
+          prefill={surveyPrefill}
+          onPrefillConsumed={() => setSurveyPrefill(null)}
+        />
+      );
       case "evaluations": return <EvaluationsView />;
       case "finance": return <FinanceView />;
       case "sms": return <SmsView />;
@@ -133,6 +214,8 @@ export default function Page() {
     </nav>
   );
 
+  const mustChange = !!user.survey?.mustChangePassword;
+
   return (
     <div className="min-h-screen flex flex-col bg-muted/30">
       <header className="sticky top-0 z-40 border-b bg-white/95 backdrop-blur">
@@ -154,12 +237,19 @@ export default function Page() {
               <div className="h-8 w-8 rounded-lg bg-emerald-600 text-white hidden sm:flex items-center justify-center text-sm font-bold">مش</div>
               <div className="min-w-0">
                 <div className="text-sm font-bold leading-4 truncate">سامانه یکپارچه مدیریت خدمات مشاوره</div>
-                <div className="text-xs text-muted-foreground">{ROLE_LABELS[user.role] ?? user.role}</div>
+                <div className="text-xs text-muted-foreground">
+                  {ROLE_LABELS[user.role] ?? user.role}
+                  {user.survey?.mustChangePassword ? " — تغییر رمز اجباری" : ""}
+                </div>
               </div>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <div className="text-sm hidden sm:block">{user.fullName}</div>
+            <Button variant="outline" size="sm" onClick={() => setPwOpen(true)}>
+              <KeyRound className="h-4 w-4 ml-1" />
+              تغییر رمز
+            </Button>
             <Button variant="outline" size="sm" onClick={logout}>
               <LogOut className="h-4 w-4 ml-1" />
               خروج
@@ -178,7 +268,7 @@ export default function Page() {
       </div>
 
       <footer className="mt-auto border-t bg-white py-3 text-center text-xs text-muted-foreground">
-        سامانه یکپارچه مدیریت خدمات مشاوره — نسخه ۱.۰ (MVP) | تماس‌ها، مشاوران، شیفت‌ها، جلسات، پیگیری و گزارش‌ها
+        سامانه یکپارچه مدیریت خدمات مشاوره — نسخه ۱.۱ | تماس‌ها، جلسات، نظرسنجی چندفرمی، پیگیری و گزارش‌ها
       </footer>
 
       <SessionDetailDialog
@@ -187,7 +277,35 @@ export default function Page() {
         onClose={() => setDetailSessionId(null)}
         onChanged={bump}
         role={user.role}
+        canManageSurvey={!!user.survey && (user.survey.level === "admin" || user.survey.perms.includes("edit"))}
+        onAddSurvey={addSurveyFromSession}
       />
+
+      {/* دیالوگ تغییر رمز — با قید اجباری تا بسته نشود */}
+      <Dialog open={pwOpen} onOpenChange={(o) => { if (!o && !mustChange) setPwOpen(false); }}>
+        <DialogContent className={mustChange ? "[&>button]:hidden" : ""}>
+          <DialogHeader>
+            <DialogTitle>{mustChange ? "تغییر رمز اجباری در اولین ورود" : "تغییر رمز عبور"}</DialogTitle>
+          </DialogHeader>
+          {mustChange && (
+            <p className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+              برای ادامهٔ کار باید رمز عبور خود را تغییر دهید.
+            </p>
+          )}
+          <Field label="رمز عبور فعلی" required>
+            <Input type="password" value={pwCurrent} onChange={(e) => setPwCurrent(e.target.value)} dir="ltr" className="text-left" autoComplete="current-password" />
+          </Field>
+          <Field label="رمز عبور جدید" required hint="حداقل ۶ نویسه">
+            <Input type="password" value={pwNext} onChange={(e) => setPwNext(e.target.value)} dir="ltr" className="text-left" autoComplete="new-password" />
+          </Field>
+          <div className="flex justify-end gap-2">
+            {!mustChange && <Button variant="outline" onClick={() => setPwOpen(false)}>انصراف</Button>}
+            <Button onClick={changePassword} disabled={pwBusy || !pwCurrent || pwNext.length < 6}>
+              {pwBusy ? "در حال ذخیره..." : "تغییر رمز"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -46,7 +46,7 @@ export function SettingsView() {
   React.useEffect(() => { load(); }, [load]);
 
   const saveSettings = async () => {
-    const res = await apiSend("/api/settings", "PUT", settings);
+    const res = await apiSend<SettingsMap>("/api/settings", "PUT", settings);
     if (res) setSettings(res);
   };
 

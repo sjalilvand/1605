@@ -56,7 +56,12 @@ export async function POST(req: NextRequest) {
       data: {
         sessionId,
         evaluatorUserId: auth.id,
-        ...scores,
+        professionalism: scores.professionalism,
+        solutionFit: scores.solutionFit,
+        issueAnalysis: scores.issueAnalysis,
+        confidentiality: scores.confidentiality,
+        documentation: scores.documentation,
+        followupQuality: scores.followupQuality,
         totalScore,
         strengths: body.strengths ? String(body.strengths) : null,
         weaknesses: body.weaknesses ? String(body.weaknesses) : null,

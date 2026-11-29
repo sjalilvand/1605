@@ -20,6 +20,17 @@ model User {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
+  // ── فیلدهای ماژول نظرسنجی (پورت کامل سامانه نظرسنجی مبنا) ──
+  userLevel          String  @default("user") // admin (مدیر سامانه) | user (کاربر سامانه)
+  surveyRole         String  @default("viewer") // کلید SurveyRoleDef
+  surveyPerms        String  @default("") // CSV خالی یعنی پیش‌فرض نقش
+  allowedForms       String  @default("") // CSV فرم‌های مجاز؛ خالی یعنی همه
+  accessLayer        String  @default("province") // province | department
+  department         String  @default("") // اداره — فقط لایه اداره استان
+  position           String  @default("") // سمت سازمانی
+  provinceName       String  @default("") // محدودیت استانی رکوردها
+  mustChangePassword Boolean @default(false)
+
   sessions        UserSession[]
   approvals       SessionApproval[]
   followups       FollowUp[]          @relation("FollowUpAssignee")
@@ -30,6 +41,7 @@ model User {
   createdCalls    CallRecord[]        @relation("CallCreator")
   createdSessions ConsultationSession[] @relation("SessionCreator")
   smsMessages     SmsMessage[]        @relation("SmsCreator")
+  surveyRecords   SurveyRecord[]      @relation("SurveyRecordCreator")
 }
 
 model UserSession {
@@ -219,6 +231,7 @@ model ConsultationSession {
   referrals        Referral[]
   survey           SurveyAnswer?
   evaluation       Evaluation?
+  surveyRecord     SurveyRecord?      @relation("SessionSurveyRecord")
   financialRecords FinancialRecord[]
   smsMessages      SmsMessage[]
 }
@@ -391,4 +404,134 @@ model AuditLog {
   details    String?
   createdAt  DateTime @default(now())
   user       User?    @relation(fields: [userId], references: [id])
+}
+
+// ============ سامانه نظرسنجی چندفرمی (پورت کامل سامانه نظرسنجی مبنا) ============
+
+model SurveyProvince {
+  id       Int            @id @default(autoincrement())
+  name     String         @unique
+  counties SurveyCounty[]
+  records  SurveyRecord[]
+}
+
+model SurveyCounty {
+  id         Int            @id @default(autoincrement())
+  provinceId Int
+  name       String
+  province   SurveyProvince @relation(fields: [provinceId], references: [id], onDelete: Cascade)
+  records    SurveyRecord[]
+
+  @@unique([provinceId, name])
+}
+
+model SurveyQuestion {
+  id           Int                  @id @default(autoincrement())
+  text         String
+  formKeys     String               @default("") // «tel,individual» — فرم‌های تعلق
+  displayOrder Int                  @default(0)
+  isActive     Boolean              @default(true)
+  createdAt    DateTime             @default(now())
+  answers      SurveyRecordAnswer[]
+}
+
+model SurveyContactOption {
+  id              Int            @id @default(autoincrement())
+  text            String
+  formKeys        String         @default("")
+  displayOrder    Int            @default(0)
+  isActive        Boolean        @default(true)
+  requiresAnswers Boolean        @default(true) // اگر false، تکمیل جدول امتیازدهی الزامی نیست
+  records         SurveyRecord[]
+}
+
+model SurveyRecord {
+  id                  String   @id @default(cuid())
+  formKey             String   @default("tel")
+  firstName           String
+  lastName            String
+  nationalCode        String // رشته ۱۰ رقمی تا صفر ابتدایی حفظ شود
+  phone               String
+  provinceId          Int
+  countyId            Int
+  surveyDate          DateTime // تاریخ نظرسنجی (میلادی ذخیره، شمسی نمایش)
+  contactOptionId     Int?
+  counselor           String   @default("")
+  serviceType         String   @default("")
+  serviceDate         String   @default("") // شمسی متن ۱۴۰۵/۰۵/۱۰
+  strengths           String   @default("")
+  strengthsExtra      String   @default("")
+  improvement         String   @default("")
+  improvementExtra    String   @default("")
+  supervisorName      String   @default("")
+  supervisorSignature String   @default("")
+  criticism           String   @default("") // انتقادات و پیشنهادات — مشترک همه فرم‌ها
+  sessionId           String?  @unique // اتصال به جلسه خدمت — هر جلسه حداکثر یک نظرسنجی
+  createdById         String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  province      SurveyProvince       @relation(fields: [provinceId], references: [id])
+  county        SurveyCounty         @relation(fields: [countyId], references: [id])
+  contactOption SurveyContactOption? @relation(fields: [contactOptionId], references: [id])
+  answers       SurveyRecordAnswer[]
+  createdByUser User?                @relation("SurveyRecordCreator", fields: [createdById], references: [id])
+  session       ConsultationSession? @relation("SessionSurveyRecord", fields: [sessionId], references: [id])
+
+  @@index([formKey])
+  @@index([surveyDate])
+  @@index([sessionId])
+  @@index([createdById])
+  @@index([nationalCode])
+}
+
+model SurveyRecordAnswer {
+  id           String         @id @default(cuid())
+  recordId     String
+  questionId   Int
+  questionText String         @default("") // snapshot متن سؤال هنگام ثبت
+  valueLabel   String // خیلی زیاد | زیاد | متوسط | کم | خیلی کم
+  valueScore   Int // 5..1
+  record       SurveyRecord   @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  question     SurveyQuestion @relation(fields: [questionId], references: [id])
+
+  @@unique([recordId, questionId])
+}
+
+model SurveyRoleDef {
+  id           Int      @id @default(autoincrement())
+  key          String   @unique
+  name         String
+  description  String   @default("")
+  level        String   @default("user") // admin | user
+  permissions  String   @default("view") // CSV: view,edit,print,export,delete,own_data
+  isSystem     Boolean  @default(false)
+  displayOrder Int      @default(100)
+  createdAt    DateTime @default(now())
+}
+
+model SurveyFormAccess {
+  formKey             String  @id
+  visibleToProvince   Boolean @default(true)
+  visibleToDepartment Boolean @default(true)
+}
+
+model SurveyApiKey {
+  id         String    @id @default(cuid())
+  name       String
+  keyHash    String    @unique
+  keyPrefix  String    @default("")
+  isActive   Boolean   @default(true)
+  createdAt  DateTime  @default(now())
+  lastUsedAt DateTime?
+}
+
+// ماتریس گرافیکی دسترسی نقش × ماژول — ذخیره در دیتابیس و جایگزین مقادیر ثابت
+model ModulePermission {
+  id        String  @id @default(cuid())
+  roleKey   String
+  moduleKey String
+  allowed   Boolean
+
+  @@unique([roleKey, moduleKey])
 }

@@ -19,6 +19,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
         followups: { include: { assignedTo: { select: { fullName: true } } } },
         referrals: true,
         survey: true,
+        surveyRecord: {
+          select: { id: true, formKey: true, firstName: true, lastName: true, surveyDate: true, criticism: true, contactOption: { select: { text: true } } },
+        },
         evaluation: { include: { evaluator: { select: { fullName: true } } } },
         financialRecords: { include: { tariff: true } },
         createdByUser: { select: { fullName: true } },

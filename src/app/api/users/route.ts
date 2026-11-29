@@ -3,6 +3,19 @@ import { db } from "@/lib/db";
 import { hashPassword, logAudit } from "@/lib/auth";
 import { fail, handle, isNextResponse, ok, requireModule } from "@/lib/api";
 import { ROLES } from "@/lib/constants";
+import { ALL_SURVEY_PERMS } from "@/lib/survey";
+
+// پارس امن CSV دسترسی‌های نظرسنجی
+function csvPerms(raw: unknown): string {
+  if (!Array.isArray(raw)) return "";
+  return raw.map(String).filter((p) => ALL_SURVEY_PERMS.includes(p)).join(",");
+}
+
+function csvForms(raw: unknown): string {
+  const valid = ["tel", "individual", "group"];
+  if (!Array.isArray(raw)) return "";
+  return raw.map(String).filter((k) => valid.includes(k)).join(",");
+}
 
 // مدیریت کاربران و نقش‌ها — بخش ۴.۱۴ و ۱۰ سند
 export async function GET() {
@@ -11,7 +24,12 @@ export async function GET() {
   try {
     const items = await db.user.findMany({
       orderBy: { createdAt: "asc" },
-      select: { id: true, username: true, fullName: true, role: true, phone: true, isActive: true, createdAt: true, consultant: { select: { id: true, fullName: true } } },
+      select: {
+        id: true, username: true, fullName: true, role: true, phone: true, isActive: true, createdAt: true,
+        userLevel: true, surveyRole: true, surveyPerms: true, allowedForms: true, accessLayer: true,
+        department: true, position: true, provinceName: true, mustChangePassword: true,
+        consultant: { select: { id: true, fullName: true } },
+      },
     });
     return ok(items);
   } catch (e) {
@@ -43,6 +61,14 @@ export async function POST(req: NextRequest) {
         role,
         phone: body.phone ? String(body.phone) : null,
         isActive: body.isActive ?? true,
+        ...(body.userLevel !== undefined ? { userLevel: body.userLevel === "admin" ? "admin" : "user" } : {}),
+        ...(body.surveyRole !== undefined ? { surveyRole: String(body.surveyRole || "viewer") } : {}),
+        ...(body.surveyPerms !== undefined ? { surveyPerms: csvPerms(body.surveyPerms) } : {}),
+        ...(body.allowedForms !== undefined ? { allowedForms: csvForms(body.allowedForms) } : {}),
+        ...(body.accessLayer !== undefined ? { accessLayer: body.accessLayer === "department" ? "department" : "province" } : {}),
+        ...(body.department !== undefined ? { department: String(body.department ?? "").trim() } : {}),
+        ...(body.position !== undefined ? { position: String(body.position ?? "").trim() } : {}),
+        ...(body.provinceName !== undefined ? { provinceName: String(body.provinceName ?? "").trim() } : {}),
       },
       select: { id: true, username: true, fullName: true, role: true, isActive: true },
     });

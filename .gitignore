@@ -62,3 +62,8 @@ server.log
 /examples/
 /tests/
 /Caddyfile
+
+# دیتابیس محلی و فایل‌های محیطی
+prisma/dev.db
+prisma/*.db
+*.db
